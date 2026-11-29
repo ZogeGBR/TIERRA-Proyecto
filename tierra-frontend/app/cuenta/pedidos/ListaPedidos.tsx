@@ -28,19 +28,23 @@ function pesos(n: number): string {
 // backend no los manda): un link de pago que falló o una compra abandonada
 // no son compras para el cliente.
 export function ListaPedidos() {
-  const { usuario, cargando } = useAuth();
+  const { usuario, cargando, sinComprobar, comprobarSesion } = useAuth();
   const router = useRouter();
   const [pedidos, setPedidos] = useState<PedidoHistorial[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pagando, setPagando] = useState<string | null>(null);
   const [errorPago, setErrorPago] = useState<{ id: string; texto: string } | null>(null);
+  // Cambia con "Reintentar" para volver a pedir la lista.
+  const [intento, setIntento] = useState(0);
 
   const cliente = esCliente(usuario);
 
-  // Sin sesión: a /login, y de vuelta acá después de entrar.
+  // Sin sesión: a /login, y de vuelta acá después de entrar. Si no se pudo
+  // comprobar (servidor caído), no se sabe si hay sesión: se avisa acá con
+  // "Reintentar" en vez de mandar a entrar a quien quizás ya entró.
   useEffect(() => {
-    if (!cargando && !usuario) router.replace("/login?redirect=/cuenta/pedidos");
-  }, [cargando, usuario, router]);
+    if (!cargando && !usuario && !sinComprobar) router.replace("/login?redirect=/cuenta/pedidos");
+  }, [cargando, usuario, sinComprobar, router]);
 
   useEffect(() => {
     if (!cliente) return;
@@ -57,7 +61,13 @@ export function ListaPedidos() {
     return () => {
       cancelado = true;
     };
-  }, [cliente, router]);
+  }, [cliente, router, intento]);
+
+  function reintentarPedidos() {
+    setError(null);
+    setPedidos(null);
+    setIntento((n) => n + 1);
+  }
 
   async function pagar(id: string) {
     if (pagando) return;
@@ -94,6 +104,20 @@ export function ListaPedidos() {
     );
   }
 
+  if (!usuario && sinComprobar) {
+    return (
+      <div className="max-w-xl mx-auto px-6 py-16 text-center">
+        <h1 className="font-serif text-2xl font-semibold text-tierra-terracota-oscuro">Mis pedidos</h1>
+        <p role="alert" className="mt-2 text-red-600">
+          No pudimos comprobar tu sesión. Revisá tu conexión e intentá de nuevo.
+        </p>
+        <button type="button" onClick={comprobarSesion} className="btn-primario mt-6">
+          Reintentar
+        </button>
+      </div>
+    );
+  }
+
   if (!usuario) return null; // se está redirigiendo a /login
 
   return (
@@ -104,9 +128,12 @@ export function ListaPedidos() {
       </p>
 
       {error && (
-        <p role="alert" className="text-red-600">
-          {error}
-        </p>
+        <div role="alert" className="text-red-600">
+          <p>{error}</p>
+          <button type="button" onClick={reintentarPedidos} className="btn-secundario mt-3">
+            Reintentar
+          </button>
+        </div>
       )}
 
       {pedidos && pedidos.length === 0 && (

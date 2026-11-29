@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState, ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useState, ReactNode } from "react";
 import { api, ApiError } from "@/lib/api";
 import type { Usuario, LoginEquipoRequest } from "@/lib/types";
 
@@ -11,8 +11,16 @@ import type { Usuario, LoginEquipoRequest } from "@/lib/types";
 //  - Comprar NO requiere ninguna de las dos cosas.
 interface AuthContextValue {
   usuario: Usuario | null;
-  /** true sólo mientras se resuelve la sesión inicial. Ver el comentario en el provider. */
+  /** true mientras se resuelve la sesión: al cargar el sitio y en cada comprobarSesion(). */
   cargando: boolean;
+  /**
+   * true si no se pudo comprobar la sesión (red caída, servidor con error):
+   * no se sabe si hay alguien adentro. Distinto de "no hay sesión" (401), así
+   * una página privada no manda a /login a quien quizás ya entró.
+   */
+  sinComprobar: boolean;
+  /** Vuelve a preguntar por la sesión (el "Reintentar" de esas páginas). */
+  comprobarSesion: () => void;
   /** Pide el código. Siempre "funciona" desde el punto de vista de la pantalla. */
   solicitarCodigo: (email: string) => Promise<void>;
   /** Verifica el código y deja la sesión abierta. Lanza ApiError si no sirve. */
@@ -27,6 +35,9 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [usuario, setUsuario] = useState<Usuario | null>(null);
   const [cargando, setCargando] = useState(true);
+  const [sinComprobar, setSinComprobar] = useState(false);
+  // Cambia en cada "Reintentar" para que el efecto vuelva a correr.
+  const [intento, setIntento] = useState(0);
 
   // Al montar, le preguntamos al backend si esta persona ya tiene sesión.
   //
@@ -45,17 +56,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     api.auth
       .yo()
       .then((u) => {
-        if (!cancelado) setUsuario(u);
+        if (cancelado) return;
+        setUsuario(u);
+        setSinComprobar(false);
       })
       .catch((e) => {
+        if (cancelado) return;
         // Un 401 es lo normal: significa "no hay sesión". Cualquier otra cosa
-        // (red caída, 500) tampoco cambia qué hacer acá -- mostrar el sitio
-        // como visitante --, pero ahora se distingue para poder verlo en la
-        // consola en vez de tragarlo.
-        if (!(e instanceof ApiError && e.status === 401)) {
-          console.warn("No se pudo comprobar la sesión:", e);
-        }
-        if (!cancelado) setUsuario(null);
+        // (red caída, 500) deja el sitio como visitante, pero marcada: las
+        // páginas privadas avisan y ofrecen reintentar en vez de mandar a
+        // /login (ver ListaPedidos).
+        const sinSesion = e instanceof ApiError && e.status === 401;
+        if (!sinSesion) console.warn("No se pudo comprobar la sesión:", e);
+        setUsuario(null);
+        setSinComprobar(!sinSesion);
       })
       .finally(() => {
         if (!cancelado) setCargando(false);
@@ -64,6 +78,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelado = true;
     };
+  }, [intento]);
+
+  const comprobarSesion = useCallback(() => {
+    setCargando(true);
+    setIntento((n) => n + 1);
   }, []);
 
   async function solicitarCodigo(email: string): Promise<void> {
@@ -76,12 +95,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   async function verificarCodigo(email: string, codigo: string): Promise<Usuario> {
     const u = await api.auth.verificarCodigo({ email, codigo });
     setUsuario(u);
+    setSinComprobar(false);
     return u;
   }
 
   async function iniciarSesionEquipo(datos: LoginEquipoRequest): Promise<Usuario> {
     const u = await api.auth.loginEquipo(datos);
     setUsuario(u);
+    setSinComprobar(false);
     return u;
   }
 
@@ -98,7 +119,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ usuario, cargando, solicitarCodigo, verificarCodigo, iniciarSesionEquipo, cerrarSesion }}
+      value={{ usuario, cargando, sinComprobar, comprobarSesion, solicitarCodigo, verificarCodigo, iniciarSesionEquipo, cerrarSesion }}
     >
       {children}
     </AuthContext.Provider>

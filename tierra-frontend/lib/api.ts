@@ -75,8 +75,23 @@ function esTipoAlquiler(x: unknown): x is TipoAlquiler {
   return typeof t.id === "string" && typeof t.nombre === "string" && typeof t.precioDia === "number" && Number.isFinite(t.precioDia) && t.precioDia > 0;
 }
 
+// Lo que ve la persona cuando el servidor responde algo que no se puede usar:
+// un JSON con otra forma, una página HTML de mantenimiento o de un proxy. El
+// detalle técnico va a la consola, para quien depura, y no a la pantalla.
+export const MENSAJE_RESPUESTA_INESPERADA = "Recibimos una respuesta inesperada del servidor. Probá de nuevo en unos minutos.";
+
 function errorDeFormato(que: string): ApiError {
-  return new ApiError(502, `La respuesta del servidor (${que}) no tiene el formato esperado. El backend todavía puede no soportar esta consulta.`);
+  console.error(`La respuesta del servidor (${que}) no tiene el formato esperado.`);
+  return new ApiError(502, MENSAJE_RESPUESTA_INESPERADA);
+}
+
+// Para un error sin un mensaje del backend: el cuerpo no es JSON (un 502 de un
+// proxy, una página de error) o no trae "mensaje". El backend siempre manda
+// uno, así que esto es casi siempre algo intermedio que falló.
+export function mensajeSinCuerpo(status: number): string {
+  return status >= 500
+    ? "El servidor no está respondiendo bien. Probá de nuevo en unos minutos."
+    : `No pudimos completar la operación (error ${status}). Probá de nuevo.`;
 }
 
 function getApiUrl(): string {
@@ -165,16 +180,22 @@ async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
 
   if (!res.ok) {
     const cuerpo = await res.json().catch(() => null);
-    throw new ApiError(
-      res.status,
-      cuerpo?.mensaje ?? `Error ${res.status} al llamar a ${path}`,
-      typeof cuerpo?.codigo === "string" ? cuerpo.codigo : null
-    );
+    const mensaje = typeof cuerpo?.mensaje === "string" && cuerpo.mensaje ? cuerpo.mensaje : null;
+    if (!mensaje) console.error(`${options?.method ?? "GET"} ${path} respondió ${res.status} sin un mensaje del backend.`);
+    throw new ApiError(res.status, mensaje ?? mensajeSinCuerpo(res.status), typeof cuerpo?.codigo === "string" ? cuerpo.codigo : null);
   }
 
   // 201/204 sin body
   const texto = await res.text();
-  return texto ? JSON.parse(texto) : (undefined as T);
+  if (!texto) return undefined as T;
+  try {
+    return JSON.parse(texto) as T;
+  } catch {
+    // Un 200 que no es JSON: típicamente una página de mantenimiento o de un
+    // proxy. Sin esto la persona leía el error de JavaScript tal cual
+    // ("Unexpected token '<'...").
+    throw errorDeFormato(`${options?.method ?? "GET"} ${path}, que no es JSON`);
+  }
 }
 
 export const api = {

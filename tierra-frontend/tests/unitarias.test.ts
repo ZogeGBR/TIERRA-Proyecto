@@ -12,7 +12,7 @@ import { obtenerLinkDePago } from "../lib/iniciarPago";
 import { diasDeAlquiler, estimarPrecio, enlaceWhatsapp, armarMensajeConsulta } from "../lib/alquiler";
 import { etiquetaDeEstado, tonoDeEstado, sePuedePagar, textoDeDireccion, fechaLarga } from "../lib/pedidos";
 import { textoDeError, esEmailNoUsable, esErrorDeRed, esErrorDelServidor } from "../lib/errores";
-import { ApiError, api } from "../lib/api";
+import { ApiError, api, MENSAJE_RESPUESTA_INESPERADA, mensajeSinCuerpo } from "../lib/api";
 import { filtrosDeLaUrl, queryDeFiltros, cantidadDeFiltros } from "../lib/catalogo";
 import { normalizarRanking, pestaniasConProductos, LIMITE_RANKING, MINIMO_RANKING } from "../lib/rankings";
 
@@ -321,4 +321,60 @@ test("historial: la fecha del backend, con zona horaria", () => {
   // El backend manda creadoEn con zona (UTC o -03:00 según el servidor).
   assert.equal(fechaLarga("2026-11-16T14:04:15.114757Z"), new Date("2026-11-16T14:04:15.114Z").toLocaleDateString("es-AR", { day: "numeric", month: "long", year: "numeric" }));
   assert.equal(fechaLarga("no es una fecha"), "");
+});
+
+// Tarea 18: lo que llega a la pantalla cuando el servidor responde algo que
+// no se puede usar. Nunca texto técnico ("Error 502 al llamar a /checkout",
+// "Unexpected token '<'..."); el detalle va a la consola.
+test("errores sin un mensaje del backend: texto claro, sin detalles técnicos", async () => {
+  const fetchOriginal = globalThis.fetch;
+  const consolaOriginal = console.error;
+  const enConsola: string[] = [];
+  console.error = (...args: unknown[]) => { enConsola.push(args.join(" ")); };
+  const responder = (status: number, cuerpo: string, tipo = "text/html") =>
+    (async () => new Response(cuerpo, { status, headers: { "Content-Type": tipo } })) as typeof fetch;
+  const falla = async (llamada: () => Promise<unknown>) => {
+    try { await llamada(); } catch (e) { return e as ApiError; }
+    throw new Error("se esperaba un error");
+  };
+  try {
+    // Un 502 de un proxy, con HTML: el estado se conserva, el texto es claro.
+    globalThis.fetch = responder(502, "<html><body><h1>502 Bad Gateway</h1></body></html>");
+    let e = await falla(() => api.pedidos.mios());
+    assert.ok(e instanceof ApiError && e.status === 502);
+    assert.equal(textoDeError(e, "x"), "El servidor no está respondiendo bien. Probá de nuevo en unos minutos.");
+    assert.ok(enConsola.some((l) => l.includes("/pedidos/mios") && l.includes("502")), "el detalle queda en la consola");
+
+    // Un 4xx sin cuerpo: dice el código, sin la ruta.
+    globalThis.fetch = responder(418, "");
+    e = await falla(() => api.pedidos.mios());
+    assert.equal(textoDeError(e, "x"), mensajeSinCuerpo(418));
+    assert.ok(!e.message.includes("/pedidos"));
+
+    // Un JSON sin "mensaje" cuenta igual que sin cuerpo.
+    globalThis.fetch = responder(500, JSON.stringify({ error: "x" }), "application/json");
+    e = await falla(() => api.pedidos.mios());
+    assert.equal(e.message, mensajeSinCuerpo(500));
+
+    // Con mensaje del backend, se usa el suyo, con su código.
+    globalThis.fetch = responder(503, JSON.stringify({ mensaje: "No pudimos generar el link de pago.", codigo: "LINK_DE_PAGO_NO_DISPONIBLE" }), "application/json");
+    e = await falla(() => api.pagos.crearPreferencia("p1"));
+    assert.equal(e.message, "No pudimos generar el link de pago.");
+    assert.equal(e.codigo, "LINK_DE_PAGO_NO_DISPONIBLE");
+
+    // Un 200 que no es JSON (página de mantenimiento): ni "Unexpected token".
+    globalThis.fetch = responder(200, "<html><body>Pagina de mantenimiento</body></html>");
+    e = await falla(() => api.pedidos.mios());
+    assert.ok(e instanceof ApiError && e.status === 502);
+    assert.equal(textoDeError(e, "x"), MENSAJE_RESPUESTA_INESPERADA);
+
+    // Un JSON con otra forma: el mismo texto, sin "el backend todavía...".
+    globalThis.fetch = responder(200, JSON.stringify({ contenido: [] }), "application/json");
+    e = await falla(() => api.categorias.listar());
+    assert.equal(e.message, MENSAJE_RESPUESTA_INESPERADA);
+    assert.ok(enConsola.some((l) => l.includes("categorías")), "y cuál fue, en la consola");
+  } finally {
+    globalThis.fetch = fetchOriginal;
+    console.error = consolaOriginal;
+  }
 });

@@ -17,6 +17,20 @@ El backend tiene que estar levantado (ver [CONTRIBUTING.md §6](../CONTRIBUTING.
 - **El carrito vive en el navegador** (`localStorage`); cerrar sesión no lo borra.
 - **Comprar no exige cuenta.** El checkout pide nombre, email y teléfono; con envío a domicilio, también DNI y dirección (piso y departamento son opcionales). Crea el pedido con `POST /api/checkout`, que no abre sesión, y manda a Mercado Pago. Con sesión de cliente, el pedido va a esa cuenta y el email no se puede cambiar; además puede guardar sus datos para la próxima compra (la casilla, destildada por defecto), que se precargan y se pueden borrar desde el mismo checkout.
 
+## Errores que ve la persona
+
+Toda llamada al backend pasa por `apiFetch` (`lib/api.ts`), y todo error llega a la pantalla con `textoDeError` (`lib/errores.ts`). La regla: un aviso claro de qué pasó y qué hacer, nunca texto técnico.
+
+| Qué pasó | Qué se ve |
+|---|---|
+| El backend respondió con su mensaje (400, 404, 409, 5xx) | Ese mensaje: el backend ya los redacta para la persona |
+| Sesión vencida (401), sin permiso (403), demasiados intentos (429) | Un texto propio para cada caso |
+| Sin respuesta (backend apagado, sin red) | "No pudimos conectar con el servidor…" |
+| Un error sin mensaje del backend (un 502 de un proxy, una página HTML) | "El servidor no está respondiendo bien…", o el código si es un 4xx |
+| Una respuesta que no se puede usar (HTML con 200, un JSON con otra forma) | "Recibimos una respuesta inesperada del servidor…" |
+
+El detalle técnico de los dos últimos casos va a la consola del navegador. Donde tiene sentido hay un botón "Reintentar": el catálogo, la home, la cotización del envío y Mis pedidos. Si no se puede comprobar la sesión (servidor caído), Mis pedidos lo avisa y deja reintentar, en vez de mandar a `/login` a quien quizás ya había entrado.
+
 ## Integración por etapas
 
 El diseño viene de la rama `Zoe-Frontend` y se integra por etapas, cada una atada a la tarea del backend que la habilita:
@@ -35,7 +49,7 @@ Las cinco etapas están integradas: cada pantalla usa el endpoint real del backe
 
 | Comando | Qué hace |
 |---|---|
-| `npm test` | Pruebas de la lógica pura: acceso por código, destinos seguros, validaciones, cobertura, pago pendiente, alquiler, rankings |
+| `npm test` | Pruebas de la lógica pura: acceso por código, destinos seguros, validaciones, cobertura, pago pendiente, alquiler, rankings, mensajes de error |
 | `npm run lint` | ESLint 9 con las reglas de Next (`eslint.config.mjs`), sobre todo el proyecto: también `context`, `tests` y los archivos de configuración |
 | `npm run build` | Compila para producción; tiene que terminar sin errores |
 

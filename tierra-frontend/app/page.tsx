@@ -1,6 +1,6 @@
 import { TituloPalabras } from "@/components/TituloPalabras";
 import Link from "next/link";
-import { Backpack, Snowflake, Truck, CreditCard, Award, Headphones } from "lucide-react";
+import { AlertTriangle, Backpack, Snowflake, Truck, CreditCard, Award, Headphones } from "lucide-react";
 import { CategoryCard } from "@/components/CategoryCard";
 import { CarruselProductos } from "@/components/CarruselProductos";
 import { HeroCarrusel } from "@/components/HeroCarrusel";
@@ -25,12 +25,13 @@ const IMAGEN_POR_SLUG: Record<string, string> = {
   accesorios: "/images/categories/accesorios.png"
 };
 
-async function categoriasDePrimerNivel(): Promise<OpcionCategoria[]> {
+// null = no se pudieron cargar (backend caído o con error): la home se
+// muestra igual, con un aviso en el lugar de las categorías.
+async function categoriasDePrimerNivel(): Promise<OpcionCategoria[] | null> {
   try {
     return (await api.categorias.listar()).filter((c) => !c.categoriaPadreId);
   } catch {
-    // Si el backend no responde, la home se muestra igual, sin esta sección.
-    return [];
+    return null;
   }
 }
 
@@ -110,7 +111,18 @@ export default async function HomePage() {
         <div className="papel-sombra" aria-hidden="true"><i /></div>
         <section className="papel-central">
           <div className="contenido-catalogo">
-            {categorias.length > 0 && (
+            {categorias === null && (
+              <div role="alert" className="seccion rounded-2xl border border-tierra-crema-oscuro bg-white/70 px-6 py-12 text-center">
+                <AlertTriangle className="mx-auto text-tierra-terracota" size={36} aria-hidden="true" />
+                <p className="mt-3 font-serif text-xl text-tierra-terracota-oscuro">No pudimos cargar las categorías</p>
+                <p className="mt-1 text-sm text-tierra-terracota-oscuro/70">Puede ser algo pasajero: probá de nuevo en un momento.</p>
+                <Link href="/" className="btn-primario mt-5 inline-flex">
+                  Reintentar
+                </Link>
+              </div>
+            )}
+
+            {categorias && categorias.length > 0 && (
             <section className="seccion">
               <TituloPalabras como="h2" modo="scroll" texto="Categorías" className="font-serif text-2xl md:text-3xl font-semibold text-tierra-terracota-oscuro mb-6" />
               <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
